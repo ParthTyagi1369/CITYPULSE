@@ -1,0 +1,73 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: citypulse-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-citypulse}
+      POSTGRES_USER: ${POSTGRES_USER:-citypulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}
+    volumes:
+      - citypulse-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  citypulse:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: citypulse:latest
+    container_name: citypulse
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CITYPULSE_PORT:-8000}:8000"
+    environment:
+      # Production startup rejects missing, weak, or placeholder JWT secrets.
+      APP_ENV: ${APP_ENV:-production}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?set JWT_SECRET_KEY in .env (see .env.example)}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PORT: "8000"
+
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://citypulse:${POSTGRES_PASSWORD}@db:5432/citypulse}
+      UPLOAD_DIR: /data/uploads
+      CITYPULSE_CACHE_DIR: /data/cache
+
+      # Live, key-free external signals (OpenStreetMap + Open-Meteo).
+      ENABLE_LIVE_DATA: ${ENABLE_LIVE_DATA:-true}
+      OVERPASS_ENABLED: ${OVERPASS_ENABLED:-true}
+      CITYPULSE_USER_AGENT: ${CITYPULSE_USER_AGENT:-CityPulse/2.0 (self-hosted civic reporting)}
+
+      # Browsers hitting the published port directly; CORS is only needed if a
+      # separate frontend origin is used, so the default list stays local.
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      SERVE_FRONTEND: "true"
+
+      # Background deadline sweep.
+      ENABLE_SCHEDULER: ${ENABLE_SCHEDULER:-true}
+      SCHEDULER_INTERVAL_SECONDS: ${SCHEDULER_INTERVAL_SECONDS:-300}
+
+      CLUSTER_RADIUS_METERS: ${CLUSTER_RADIUS_METERS:-180}
+      INCIDENT_VERIFICATION_REPORTER_THRESHOLD: ${INCIDENT_VERIFICATION_REPORTER_THRESHOLD:-3}
+      MAX_CREDITS_PER_DAY: ${MAX_CREDITS_PER_DAY:-60}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-10080}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-password123}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
+    volumes:
+      # Uploads and HTTP cache live on one volume. Database state is in PostgreSQL.
+      - citypulse-data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+volumes:
+  citypulse-data:
+  citypulse-postgres:
